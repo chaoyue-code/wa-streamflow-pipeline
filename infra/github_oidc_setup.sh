@@ -11,6 +11,10 @@ set -euo pipefail
 
 BUCKET="chaoyue-wa-streamflow"
 REPO="chaoyue-code/wa-streamflow-pipeline"
+# GitHub's OIDC subject for this repo includes the owner and repo IDs, not just the names
+# (seen in the token on 30 Nov 2026). IDs never change, so a renamed or re-created repo
+# with the same name cannot assume this role. Check the token if this ever stops matching.
+OIDC_SUB="repo:chaoyue-code@84948743/wa-streamflow-pipeline@1432921448:ref:refs/heads/main"
 ROLE_NAME="github-actions-wa-streamflow"
 POLICY_NAME="wa-streamflow-bronze-write"
 OIDC_HOST="token.actions.githubusercontent.com"
@@ -41,7 +45,7 @@ cat > /tmp/gha-trust.json <<EOF
       "Condition": {
         "StringEquals": {
           "${OIDC_HOST}:aud": "sts.amazonaws.com",
-          "${OIDC_HOST}:sub": "repo:${REPO}:ref:refs/heads/main"
+          "${OIDC_HOST}:sub": "${OIDC_SUB}"
         }
       }
     }

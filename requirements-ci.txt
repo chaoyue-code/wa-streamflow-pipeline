@@ -1,0 +1,7 @@
+# Minimal dependencies for the scheduled GitHub Actions run.
+# requirements.txt is the full local environment (Jupyter etc.); CI only needs these.
+# Versions match the local environment.
+boto3==1.43.121
+requests==2.34.2
+dbt-core==1.12.7
+dbt-snowflake==1.12.5

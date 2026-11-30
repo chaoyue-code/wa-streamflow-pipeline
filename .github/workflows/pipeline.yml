@@ -1,0 +1,92 @@
+name: pipeline
+
+# Daily end-to-end run: ingest BoM and DWER into S3 bronze, load RAW in Snowflake, dbt build.
+on:
+  schedule:
+    - cron: "0 22 * * *"   # 22:00 UTC = 06:00 Perth (GitHub may start scheduled runs late)
+  workflow_dispatch:         # manual "Run workflow" button
+
+permissions:
+  id-token: write   # lets the job request a GitHub OIDC token for AWS
+  contents: read
+
+concurrency:
+  group: pipeline
+  cancel-in-progress: false   # never cut a run off mid-load
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      S3_BUCKET: chaoyue-wa-streamflow
+      AWS_REGION: ap-southeast-2              # check against the setup script output
+      DBT_PROFILES_DIR: ${{ github.workspace }}/ci
+      SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+      SNOWFLAKE_USER: WA_PIPELINE_SVC
+      SNOWFLAKE_ROLE: WA_PIPELINE_ROLE
+      SNOWFLAKE_WAREHOUSE: COMPUTE_WH
+      SNOWFLAKE_DATABASE: WA_STREAMFLOW
+      SNOWFLAKE_SCHEMA: STAGING          # same schema as your local profile
+
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-ci.txt
+
+      - name: Get AWS credentials (OIDC, no stored keys)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # 1. Ingestion (both scripts exit non-zero on failure, which stops the run)
+      - name: Ingest BoM discharge (incremental)
+        run: python src/ingest_bom.py
+
+      - name: Ingest DWER station metadata
+        run: python src/ingest_dwer.py
+
+      # 2. Snowflake key: written to a temp file only for this run
+      - name: Write Snowflake private key
+        env:
+          SNOWFLAKE_PRIVATE_KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}
+        run: |
+          key_path="$RUNNER_TEMP/snowflake_key.p8"
+          printf '%s\n' "$SNOWFLAKE_PRIVATE_KEY" > "$key_path"
+          chmod 600 "$key_path"
+          echo "SNOWFLAKE_PRIVATE_KEY_PATH=$key_path" >> "$GITHUB_ENV"
+
+      - name: Install dbt packages
+        working-directory: wa_streamflow
+        run: dbt deps
+
+      # 3. Load RAW from the S3 stage
+      - name: Load RAW (COPY INTO)
+        working-directory: wa_streamflow
+        run: dbt run-operation load_raw
+
+      # 4. Transform and test
+      - name: dbt build (models, seed and tests)
+        working-directory: wa_streamflow
+        run: dbt build
+
+      - name: Upload dbt results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dbt-results
+          path: |
+            wa_streamflow/target/run_results.json
+            wa_streamflow/logs/dbt.log
+          if-no-files-found: ignore
+          retention-days: 14

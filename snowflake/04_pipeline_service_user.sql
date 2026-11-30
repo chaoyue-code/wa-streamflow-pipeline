@@ -3,17 +3,24 @@
 -- Run once as ACCOUNTADMIN, after 01 to 03 and after one successful local dbt build.
 --
 -- Before running, replace:
---   STAGING  the schema in your ~/.dbt/profiles.yml (where staging views and the seed live)
+--   STAGING       if your ~/.dbt/profiles.yml uses a different schema (staging views and the seed live there)
 --   <PUBLIC_KEY>  the body of rsa_key_ci.pub, without the BEGIN/END lines and line breaks
+--   <YOUR_USER>   your own Snowflake user (the user: value in ~/.dbt/profiles.yml)
 --
 -- Why a service user: CI should not run as ACCOUNTADMIN or as your personal login.
 -- TYPE = SERVICE means the user cannot log in with a password, only with its key.
 
 USE ROLE ACCOUNTADMIN;
 
--- 1. Role, rolled up to SYSADMIN so admins (and your local ACCOUNTADMIN runs) inherit it
+-- 1. Role, rolled up to SYSADMIN so admins inherit it
 CREATE ROLE IF NOT EXISTS WA_PIPELINE_ROLE;
 GRANT ROLE WA_PIPELINE_ROLE TO ROLE SYSADMIN;
+
+-- Local dbt runs must use this role too (set role: WA_PIPELINE_ROLE in ~/.dbt/profiles.yml).
+-- dbt rebuilds views and tables with CREATE OR REPLACE, and the new object is owned by
+-- whichever role ran it. If local runs used ACCOUNTADMIN, they would take ownership back
+-- and the next CI run would fail with "current role has no privileges on it".
+GRANT ROLE WA_PIPELINE_ROLE TO USER <YOUR_USER>;
 
 -- 2. Compute
 GRANT USAGE ON WAREHOUSE COMPUTE_WH TO ROLE WA_PIPELINE_ROLE;

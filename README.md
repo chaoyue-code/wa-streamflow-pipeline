@@ -17,7 +17,7 @@ BoM station numbers match DWER `site_ref` values exactly, so `station_no` is the
 |---|---|---|
 | 1. Ingestion | BoM discharge and DWER metadata into the S3 bronze layer, incremental loads | Done |
 | 2. Warehouse and modelling | Snowflake, dbt staging, marts and tests (33 passing) | Done |
-| 3. Orchestration and data quality | GitHub Actions schedule, checks for missing days, duplicates and stale data | Planned |
+| 3. Orchestration and data quality | Daily GitHub Actions run (done); checks for missing days, duplicates and stale data (next) | In progress |
 | 4. Reporting | Power BI report and write-up | Planned |
 
 ## Station selection
@@ -82,12 +82,34 @@ python src/ingest_dwer.py --bucket <bucket>
 - `01_setup.sql` database, RAW schema, and a 20-credit monthly resource monitor on `COMPUTE_WH` (X-Small, 60-second auto-suspend)
 - `02_integration.sql` storage integration and external stage over the bronze layer
 - `03_raw_load.sql` COPY INTO the RAW tables, plus a row-count check
+- `04_pipeline_service_user.sql` least-privilege role and key-pair service user for the scheduled run
 
 Run in that order. All SQL scripts are safe to re-run, and COPY INTO skips files it has already loaded.
 
 Access is a two-step handshake: the IAM role is created with a placeholder trust policy, then updated with the IAM user and external ID that Snowflake generates (`DESC INTEGRATION`). Never use `CREATE OR REPLACE` on the integration, as it generates a new external ID and breaks the trust policy.
 
 RAW tables hold one row per bronze file: the JSON document whole in a `VARIANT` column, plus `source_file` and `loaded_at` for lineage. Parsing, deduplication and Perth time conversion happen in dbt staging.
+
+## Orchestration (GitHub Actions)
+
+`.github/workflows/pipeline.yml` runs the whole pipeline daily at 06:00 Perth (22:00 UTC), and on demand from the Actions tab:
+
+1. `src/ingest_bom.py` and `src/ingest_dwer.py` write new files to S3 bronze (incremental, as above)
+2. `dbt run-operation load_raw` copies new bronze files into the RAW tables
+3. `dbt build` rebuilds the models and seed and runs all tests
+
+Any failure stops the run and triggers a GitHub failure notification. dbt's `run_results.json` and log are kept as a run artifact for 14 days.
+
+### Credentials
+- **AWS: OIDC, no stored keys.** Each run exchanges a short-lived GitHub token for temporary credentials on an IAM role that can only read and write the `bronze/` prefix (`infra/github_oidc_setup.sh`). The trust policy matches the token's exact subject, which for this repo includes the owner and repo IDs (`repo:<owner>@<id>/<repo>@<id>:ref:refs/heads/main`), so only `main` of this repo can assume the role.
+- **Snowflake: a key-pair service user.** `WA_PIPELINE_SVC` (`TYPE = SERVICE`, no password) uses `WA_PIPELINE_ROLE`, which can load RAW and owns the dbt schemas. It does not use ACCOUNTADMIN. The private key is a repo secret, written to a temporary file for each run.
+- **Repo secrets:** `AWS_ROLE_ARN`, `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_PRIVATE_KEY`. Everything else is in the workflow file.
+
+### Design notes
+- **The RAW load runs through dbt** (`wa_streamflow/macros/load_raw.sql`), so the workflow needs one Snowflake connection, not two. The one-time DDL stays in `snowflake/03_raw_load.sql`.
+- **CI uses its own dbt profile** (`ci/profiles.yml`), built entirely from environment variables, and its own small dependency list (`requirements-ci.txt`).
+- **Local runs and CI must use the same role.** dbt replaces views and tables, and a replaced object is owned by the role that ran it, so mixed roles take ownership from each other.
+- **Runs are serialised** (`concurrency`), so a manual run cannot overlap the schedule mid-load.
 
 ## Notes
 - Timestamps are returned in UTC (16:00 UTC = 00:00 AWST) and converted to Australia/Perth. The `DailyMean` series is already daily, so no aggregation is needed.

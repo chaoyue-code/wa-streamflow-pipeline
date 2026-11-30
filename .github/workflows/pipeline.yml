@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 30
     env:
       S3_BUCKET: chaoyue-wa-streamflow
-      AWS_REGION: ap-southeast-2              # check against the setup script output
+      AWS_REGION: ap-southeast-2              # bucket region
       DBT_PROFILES_DIR: ${{ github.workspace }}/ci
       SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
       SNOWFLAKE_USER: WA_PIPELINE_SVC
@@ -31,10 +31,10 @@ jobs:
 
     steps:
       - name: Check out repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -44,7 +44,7 @@ jobs:
         run: pip install -r requirements-ci.txt
 
       - name: Get AWS credentials (OIDC, no stored keys)
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
@@ -82,7 +82,7 @@ jobs:
 
       - name: Upload dbt results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dbt-results
           path: |

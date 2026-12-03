@@ -47,3 +47,8 @@ seeds:
 
 vars:
   min_completeness_pct: 0.95
+  # Data quality checks (tests/data_quality). Thresholds set from profiling on 3 Dec 2026.
+  dq_max_staleness_days: 7         # BoM lag is about 3 days; 7 allows for late updates
+  dq_recent_window_days: 30
+  dq_max_recent_missing_days: 3    # all stations had 0 in the profiled window
+  dq_as_of_date: ""                # empty = today in Perth; set a date to simulate a later run

@@ -3,7 +3,7 @@ name: pipeline
 # Daily end-to-end run: ingest BoM and DWER into S3 bronze, load RAW in Snowflake, dbt build.
 on:
   schedule:
-    - cron: "0 22 * * *"   # 22:00 UTC = 06:00 Perth (GitHub may start scheduled runs late)
+    - cron: "17 22 * * *"  # 22:17 UTC = 06:17 Perth; off the hour, as GitHub delays on-the-hour runs most
   workflow_dispatch:         # manual "Run workflow" button
 
 permissions:

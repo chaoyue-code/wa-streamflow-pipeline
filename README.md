@@ -17,7 +17,7 @@ BoM station numbers match DWER `site_ref` values exactly, so `station_no` is the
 |---|---|---|
 | 1. Ingestion | BoM discharge and DWER metadata into the S3 bronze layer, incremental loads | Done |
 | 2. Warehouse and modelling | Snowflake, dbt staging, marts and tests (33 passing) | Done |
-| 3. Orchestration and data quality | Daily GitHub Actions run (done); checks for missing days, duplicates and stale data (next) | In progress |
+| 3. Orchestration and data quality | Daily GitHub Actions run; dbt checks that fail the run on missing days, duplicate rows and stale data | Done |
 | 4. Reporting | Power BI report and write-up | Planned |
 
 ## Station selection
@@ -92,13 +92,27 @@ RAW tables hold one row per bronze file: the JSON document whole in a `VARIANT` 
 
 ## Orchestration (GitHub Actions)
 
-`.github/workflows/pipeline.yml` runs the whole pipeline daily at 06:00 Perth (22:00 UTC), and on demand from the Actions tab:
+`.github/workflows/pipeline.yml` runs the whole pipeline daily (scheduled for 06:17 Perth, 22:17 UTC) and on demand from the Actions tab. GitHub can start scheduled runs late, sometimes by hours, so the staleness threshold below allows for that.
 
 1. `src/ingest_bom.py` and `src/ingest_dwer.py` write new files to S3 bronze (incremental, as above)
 2. `dbt run-operation load_raw` copies new bronze files into the RAW tables
-3. `dbt build` rebuilds the models and seed and runs all tests
+3. `dbt build` rebuilds the models and seed and runs all tests, including the data quality checks below
 
 Any failure stops the run and triggers a GitHub failure notification. dbt's `run_results.json` and log are kept as a run artifact for 14 days.
+
+### Data quality checks (fail the run)
+A pipeline that runs every day is only useful if it stops when the data goes wrong. These checks are dbt tests, so any failure fails `dbt build` and turns the run red:
+
+| Problem | How it is caught |
+|---|---|
+| Duplicate rows | Staging keeps one row per station and day; a `unique_combination_of_columns` test on `fct_daily_discharge` fails if that ever breaks |
+| Missing days (absent dates) | `assert_no_absent_dates`: every station must have one row per calendar day between its first and last date |
+| Missing days (no value) | `assert_recent_missing_days`: more than 3 days without a value in the 30 days up to a station's latest reading |
+| Stale data | `assert_station_data_fresh`: a station's latest day with a value is more than 7 days old (BoM's normal lag is about 3 days) |
+
+Thresholds are dbt variables in `wa_streamflow/dbt_project.yml`, set from profiling the data. When a check on the fact table fails, dbt skips the models built from it, so `agg_annual_flow` is never rebuilt from bad data.
+
+**Proving the checks fail:** each check was run against deliberately broken input. Staleness was simulated by moving the as-of date forward (`--vars '{dq_as_of_date: "2027-03-01"}'`, all 9 stations failed). Missing days were simulated on a Snowflake zero-copy clone of the database with three days deleted for one station (`assert_no_absent_dates` failed for that station). Production data was not touched.
 
 ### Credentials
 - **AWS: OIDC, no stored keys.** Each run exchanges a short-lived GitHub token for temporary credentials on an IAM role that can only read and write the `bronze/` prefix (`infra/github_oidc_setup.sh`). The trust policy matches the token's exact subject, which for this repo includes the owner and repo IDs (`repo:<owner>@<id>/<repo>@<id>:ref:refs/heads/main`), so only `main` of this repo can assume the role.
